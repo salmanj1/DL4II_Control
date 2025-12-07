@@ -19,6 +19,7 @@ class MIDIManager: ObservableObject {
     @Published var isConnected: Bool = false
     @Published var errorMessage: String?
     @Published var availableDevices: [MIDIDeviceInfo] = []
+    @Published var connectedDeviceName: String?
 
     // MARK: - MIDI References
     private var midiClient: MIDIClientRef = 0
@@ -27,6 +28,9 @@ class MIDIManager: ObservableObject {
 
     // MARK: - Configuration
     private var targetDeviceName: String = Constants.defaultMIDIDeviceName
+
+    // MARK: - User Defaults Keys
+    private let preferredDeviceKey = "preferredMIDIDevice"
 
     // MARK: - Connection Timer
     private var connectionTimer: Timer?
@@ -102,6 +106,9 @@ class MIDIManager: ObservableObject {
     func connectToDevice(named name: String) {
         targetDeviceName = name
 
+        // Save as preferred device
+        UserDefaults.standard.set(name, forKey: preferredDeviceKey)
+
         // Find matching destination
         let destinationCount = MIDIGetNumberOfDestinations()
 
@@ -111,6 +118,7 @@ class MIDIManager: ObservableObject {
             if let deviceName = getMIDIObjectName(endpoint),
                deviceName.contains(name) {
                 destinationEndpoint = endpoint
+                connectedDeviceName = deviceName
                 isConnected = true
                 errorMessage = nil
                 print("Connected to MIDI device: \(deviceName)")
@@ -118,6 +126,7 @@ class MIDIManager: ObservableObject {
             }
         }
 
+        connectedDeviceName = nil
         isConnected = false
     }
 
@@ -216,6 +225,20 @@ class MIDIManager: ObservableObject {
     func sendNoteOff(channel: UInt8, note: UInt8, velocity: UInt8 = 0) {
         let status: UInt8 = 0x80 | (channel & 0x0F)
         queueCommand(status: status, data1: note, data2: velocity)
+    }
+
+    /// Send MIDI realtime messages (Clock, Start, Stop, etc.)
+    /// These are single-byte messages: 0xF8 (Clock), 0xFA (Start), 0xFC (Stop)
+    func sendMIDIRealtime(_ status: UInt8) {
+        guard isConnected, destinationEndpoint != 0 else { return }
+
+        var packet = MIDIPacket()
+        packet.timeStamp = 0
+        packet.length = 1
+        packet.data.0 = status
+
+        var packetList = MIDIPacketList(numPackets: 1, packet: packet)
+        MIDISend(outputPort, destinationEndpoint, &packetList)
     }
 
     private func queueCommand(status: UInt8, data1: UInt8, data2: UInt8) {
